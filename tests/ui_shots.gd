@@ -82,7 +82,7 @@ func _keys() -> void:
 	await _tap(KEY_RIGHT); _check(m.cur == "riders0", "right moves to the riders, got " + m.cur)
 	await _tap(KEY_ESCAPE); _check(m.screen == "title", "escape goes back, got " + m.screen); await _frames(3)
 	await _pad(JOY_BUTTON_DPAD_UP); _check(m.cur == "quit", "d-pad up wraps to QUIT, got " + m.cur)
-	await _pad(JOY_BUTTON_DPAD_UP); _check(m.cur == "settings", "d-pad up to SETTINGS, got " + m.cur)
+	await _pad(JOY_BUTTON_DPAD_UP); await _pad(JOY_BUTTON_DPAD_UP); _check(m.cur == "settings", "d-pad up to SETTINGS, got " + m.cur)
 	await _pad(JOY_BUTTON_A); _check(m.screen == "settings", "A opens settings, got " + m.screen); await _frames(3)
 	var v: float = save.settings.music
 	await _pad(JOY_BUTTON_DPAD_LEFT); _check(save.settings.music < v, "left turns the music down")
