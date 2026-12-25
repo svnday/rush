@@ -42,3 +42,44 @@ bike: knobby suspension reinforced slick | bag: bigbag hotbag rack trailer | one
 hit brush crash scrape pickup drop levelup evolve click deny horn1 horn2 horn_bus honk_far shove whistle airhorn coffee paper bagel squeak coo bark radio late siren_far crowd_loop riot_loop parade_loop city_loop skid pothole door bike_loop(quiet freewheel) heal cash map_open map_close
 music_title music_shift1 music_shift2 (busier layer of the same tempo and key) music_rush
 No sound that repeats constantly may be shrill: the player asked for the bell to be silent. There is no bell sound.
+
+# Part 2: code contract
+
+## Screen
+Window stretch is off. World zoom = clamp(round(h/540*2)/2 * user zoom, 1, 6): about 540 art px from top to bottom. The UI lives on CanvasLayers whose
+`scale` is `UI.scale_now()` = max(1, floor(h/360)), so UI code works in "UI pixels": 640x360 at 1080p, 640x360 at 720p. Size it from `UI.size()`, never from constants.
+Nearest filtering everywhere. World layers: ground z0, shadow z1, roofs z2, actors z3+.
+
+## Autoloads
+- `Save` (game/save.gd): `data: Dictionary`, `flush()`, `bank`, `perk(id) -> int`, `settings: Dictionary` keys `music sfx zoom fullscreen shake map_pause shift_len`. File `user://rush.json`, written to a temp file then renamed; bad file -> backed up, defaults. Env `RUSH_SAVE` overrides the path (tests).
+- `Sound` (game/sound.gd): `play(name, db := 0.0, vary := 0.06)`, `loop(name, on, db := 0.0)`, `music(name)` ("" stops, 1 s crossfade), `ui(name)`. Never errors on a missing name. Limits: the same sound at most every 60 ms; airhorn and whistle at most every 20 s.
+- `UI` (game/ui.gd): `scale_now()`, `size()`, `font`, `big` (bitmap fonts), `icon(canvas, id, pos)`, `panel(canvas, rect)` (dark (32,27,46) with gold (206,166,96) 1 px border), `text(canvas, pos, string, color, big := false)`, `text_w(string, big)`. Colours CREAM fffaec, YEL ffdc5a, GRN 8ce296, RED ff8f7a, INK 1a1424.
+
+## Classes
+- `City` (game/city.gd): the map. `City.get_city()`; `terrain(x,y) -> int`, `clearance(x,y) -> float`, `edges`, `nodes`, `doors`, `edge_name(i)`, `nearest_edge(p) -> {e,s,off,d}`, `street_name(p)`, `address(door_i)`, `hood(p)`, `route(a,b,closed) -> PackedVector2Array`, `minimap: Texture2D` (1 px = 16 world px), `size`.
+- `Items` (game/items.gd): static `GEAR PARTS BIKE BAG EVOLVE BLOCK_KEY` tables: id -> {name, max, desc:[...]}; `Items.title(id)`, `Items.desc(id, level)`, `Items.kind(id)`.
+- `Run` (game/run.gd, Node2D): one shift. Created by Main with `Run.new()`, `run.setup(cfg)`; cfg `{length: seconds, hood: String, rider: 0-3, bike: "road"|"trail", perks: Dictionary, seed: int}`.
+  State the UI reads each frame: `t length hp hp_max flow flow_need level tips done missed max_missed combo`, `pos: Vector2`, `heading: float`, `speed: float`,
+  `gear: {id: level}`, `parts: {id: level}`, `bike: {id: 1}`, `bag: String`, `injuries: Array[String]` (ids `wrist ankle ribs head wheel`),
+  `capacity: int`, `load_now: int`,
+  `jobs: Array[Dictionary]` {id, food, shop, size, hot, stage:"pickup"|"drop", at: Vector2, to: Vector2, from_addr, to_addr, left, total, pay, late: bool},
+  `calls: Array[Dictionary]` dispatch offers {same job fields, ttl, dist: px of street route, fits: bool},
+  `offer: Array[String]` upgrade ids to choose from ([] = none), `offer_why: String`, `radio: {text, t}`,
+  `closures: Array[Dictionary]` {kind:"party"|"parade"|"protest"|"riot", rect: Rect2, edges: PackedInt32Array, name, open: bool, left}, `services: Array` {kind:"bodega"|"clinic"|"shop", at}, `frozen: bool`.
+  Calls: `accept(i)`, `decline(i)`, `take(i)` (upgrade), `reroll()` if `rerolls > 0`, `abandon()`. Signals: `ended(result: Dictionary)` {why, tips, done, missed, level, t, hits, near, best_combo, dist, gear, parts}, `offered`, `called`.
+  `run.input_dir: Vector2` and `run.control = "bot"` let tests drive; otherwise Run reads actions `left right up down`.
+- `Hud` (game/hud.gd, CanvasLayer): shift HUD, reads `run`. `BigMap` (game/bigmap.gd, CanvasLayer). `Menus` (game/menus.gd, CanvasLayer): title, shift setup, pause, settings, bike shop, results, upgrade choice.
+- `Main` (game/main.gd, Main.tscn): owns Run + Hud + BigMap + Menus; `start_shift(cfg)`, `end_to_title()`.
+
+## Input actions (project.godot): keyboard and gamepad
+left right up down (WASD, arrows, left stick, d-pad), ok (Enter, Space, A), back (Esc, B), map (Tab, M, Y), pause (Esc, P, Start), call1 call2 call3 (1 2 3; on pad: X cycles calls, A accepts), decline (X key, LB), pick1..3 share 1 2 3.
+
+## Tuning (Run uses these)
+| | |
+|---|---|
+| Top speed road bike 228 px/s; trail bike 212 | terrain factor: road 1, bike 1.07, greenway 1.12, drive 1.1, walk .78, plaza .9, cobble .9, paved path .95; grass .5 (knobby .95), dirt trail .5 (knobby 1.02), lot .27 (knobby 1.05), rubble .2 (knobby .6, + reinforced 1.0) |
+| Central Park grass and trails | closed to a road bike without knobbies: solid edge with the message NEED KNOBBY TIRES |
+| Health 100; person head-on -4, wall -3, rival -6, door -8, pothole -2, car -12/-18, runner -5 | injury at each 25 lost |
+| Flow only while carrying: riding .9/s (1.5 clean > 6 s), near person 1.7, near car 4, fast drop .6 x need | need 26 x 1.17^level x (length/1200)^.5 |
+| Peds about 100 -> 200 in view by the end, x neighbourhood factor .5-1.4; cars 15 -> 30 | |
+| Closures: first at 15 % of the shift, then every 100-160 s, at most 3 at once, last 150-240 s | riot only after 55 % |

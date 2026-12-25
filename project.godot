@@ -1,0 +1,33 @@
+config_version=5
+
+[application]
+
+config/name="RUSH"
+config/version="0.1.0"
+config/description="Top-down bike messenger survival in Manhattan"
+run/main_scene="res://game/main.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+config/icon="res://icon.png"
+boot_splash/bg_color=Color(0.1, 0.08, 0.14, 1)
+boot_splash/show_image=false
+
+[autoload]
+
+Save="*res://game/save.gd"
+Sound="*res://game/sound.gd"
+UI="*res://game/ui.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/resizable=true
+window/stretch/mode="disabled"
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=0
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+2d/snap/snap_2d_transforms_to_pixel=true
+environment/defaults/default_clear_color=Color(0.094, 0.188, 0.306, 1)

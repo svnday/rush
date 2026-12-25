@@ -233,7 +233,7 @@ def main(src, dst):
                 if z.area < 300: continue
                 m = chunks[at(z.centroid.x, z.centroid.y)][0]; m.poly(z, col(INK)); m.poly(z.buffer(-2), col(C["rock"])); m.poly(shapely.affinity.translate(z.buffer(-9), -2, -2), col(mul(C["rock"], 1.12))); fillh(z, T["solid"])
     log("trees", nt)
-    ta = np.array(ter); ter.save(f"{dst}/terrain.png"); mm.save(f"{dst}/minimap.png")
+    ta = np.array(ter); mm.save(f"{dst}/minimap.png")
     # ---- places: real house numbers moved to the pavement of the matching street
     def norm(s):
         s = re.sub(r"[^A-Z0-9 ]", "", s.upper()); s = re.sub(r"(\d+)(ST|ND|RD|TH)\b", r"\1", s)
@@ -258,7 +258,7 @@ def main(src, dst):
         if terr(x, y) not in (T["walk"], T["plaza"]): continue
         used[(k, sd)].append(s); doors.append([round(x), round(y), k, num.split("-")[0].split(" ")[0].title()])
     log("doors", len(doors), "unmatched", miss.most_common(8))
-    solidm = (ta == T["solid"]) | (ta == T["water"]); dist = np.minimum(ndimage.distance_transform_edt(~solidm) * CELL, 255).astype(np.uint8); Image.fromarray(dist).save(f"{dst}/sdf.png")
+    solidm = (ta == T["solid"]) | (ta == T["water"]); dist = np.minimum(ndimage.distance_transform_edt(~solidm) * CELL, 255).astype(np.uint8); pack = lambda n, a: open(f"{dst}/{n}.bin", "wb").write(zlib.compress(np.asarray(a, np.uint8).tobytes(), 9)); pack("terrain", ta); pack("sdf", dist)
     pr = lambda lon, lat: [round(float(v)) for v in (project(np.array([[lon, lat]]))[0] - np.array([ox, oy]))]
     kinds = ["trunk", "primary", "secondary", "tertiary", "residential", "unclassified", "living_street", "pedestrian", "drive", "greenway"]
     ed = [dict(n=e["name"], k=kinds.index(e["kind"]) if e["kind"] in kinds else 4, p=[round(v) for q in e["p"] for v in q], w=round(e["w"]), s=e["walk"], a=e["ja"], b=e["jb"], x=[round(e["x0"]), round(e["x1"])], c=e.get("cw", [0, 0]), l=[[round(o, 1), d] for o, d in e.get("lanes", [])], i=1 if e.get("inner") else 0, o=1 if e["ow"] else 0, y=[round(e["bk"][0], 1), 1] if e.get("bk") else []) for e in E]
@@ -267,7 +267,7 @@ def main(src, dst):
         if nm in seen: continue
         seen.add(nm); c = g.intersection(land).representative_point() if g.intersects(land) else None
         if c: pkl.append([nm, round(c.x), round(c.y), round(a)])
-    json.dump(dict(size=[W, H], chunk=CH, cell=CELL, edges=ed, nodes=[[round(j["x"]), round(j["y"]), [[k, s] for k, s in j["legs"]]] for j in J], doors=doors, hoods=[[n] + pr(a, b) for n, a, b in HOODS], parks=pkl, lots=[[round(g.centroid.x), round(g.centroid.y)] for g, _, _ in lots], props=PNAMES,
+    json.dump(dict(size=[W, H], grid=[TW, TH], cp=[round(v) for v in cp.bounds], chunk=CH, cell=CELL, edges=ed, nodes=[[round(j["x"]), round(j["y"]), [[k, s] for k, s in j["legs"]]] for j in J], doors=doors, hoods=[[n] + pr(a, b) for n, a, b in HOODS], parks=pkl, lots=[[round(g.centroid.x), round(g.centroid.y)] for g, _, _ in lots], props=PNAMES,
                    credit="Map data © OpenStreetMap contributors, Overture Maps Foundation"), open(f"{dst}/city.json", "w"), separators=(",", ":"))
     # ---- chunks file: index then compressed blobs
     idx = {}; blob = b""; tot = 0

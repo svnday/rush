@@ -1,0 +1,92 @@
+class_name WorldView extends Node2D
+## Streams the baked map meshes around the camera, and answers which solid props stand near a point.
+
+const RADIUS := {"tree0": 8, "tree1": 8, "tree2": 8, "tree3": 8, "hyd": 6, "trash": 8, "cart": 17, "halal": 24, "bench": 9, "planter": 13, "fountain": 32, "statue": 16, "rock0": 16, "rock1": 16, "rock2": 16, "dumpster": 20, "newsbox": 10, "subway": 20, "bikedock": 16, "barrel": 9, "crate": 11, "crane": 14}
+const CANOPY := ["tree0", "tree1", "tree2", "tree3", "cart", "crane"]
+const ROOF := ["tower", "ac", "sky", "garden", "hatch", "solar", "pool"]
+var index: Dictionary
+var file: FileAccess
+var mat: ShaderMaterial
+var live: Dictionary = {}
+var solid: Dictionary = {}       # Vector2i(128 px cell) -> Array of Vector3(x, y, radius)
+var hazards: Dictionary = {}     # chunk -> Array of [name, pos]
+var city: City
+static var atlas: Texture2D
+static var spr: Dictionary = {}
+
+static func load_atlas() -> void:
+	if atlas: return
+	atlas = load("res://assets/sprites.png"); var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/sprites.json"))
+	for k: String in d: var q: Array = d[k]; spr[k] = [Rect2(q[0], q[1], q[2], q[3]), Vector2(q[4], q[5])]
+
+func _init() -> void:
+	city = City.get_city(); load_atlas(); index = JSON.parse_string(FileAccess.get_file_as_string("res://data/chunks.json")); file = FileAccess.open("res://data/chunks.bin", FileAccess.READ)
+	var sh := Shader.new(); mat = ShaderMaterial.new(); mat.shader = sh
+	sh.code = "shader_type canvas_item;
+varying vec2 w;
+uniform float walk_u;
+uniform float road_u;
+void vertex() { w = VERTEX; }
+float h(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+void fragment() {
+	vec4 c = texture(TEXTURE, UV); vec2 p = floor(w); vec2 q = mod(p, 1024.);
+	float n = h(q), m = h(floor(q / 3.) + 7.);
+	float k = 1. + (n - .5) * .045 + step(.985, m) * -.07 + step(.992, h(floor(q / 2.) + 31.)) * .08;
+	if (abs(UV.x - walk_u) < .001) { if (mod(p.x, 26.) < 1. || mod(p.y, 26.) < 1.) k *= .9; }
+	COLOR = vec4(c.rgb * (c.a > .9 ? k : 1.), c.a);
+}"
+	var pj: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/palette.json")); mat.set_shader_parameter("walk_u", (pj.walk + 0.5) / 256.0); mat.set_shader_parameter("road_u", (pj.road + 0.5) / 256.0)
+
+func update_view(c: Vector2, half: Vector2, budget := 2) -> void:
+	var m := 260.0; var a := Vector2i(((c - half) - Vector2(m, m)) / 1024.0); var b := Vector2i(((c + half) + Vector2(m, m)) / 1024.0); var want: Array[Vector2i] = []
+	for x in range(maxi(a.x, 0), b.x + 1):
+		for y in range(maxi(a.y, 0), b.y + 1):
+			var k := Vector2i(x, y)
+			if not live.has(k) and index.has("%d,%d" % [x, y]): want.append(k)
+	want.sort_custom(func(u: Vector2i, v: Vector2i) -> bool: return (Vector2(u) * 1024 + Vector2(512, 512)).distance_squared_to(c) < (Vector2(v) * 1024 + Vector2(512, 512)).distance_squared_to(c))
+	for k in want:
+		if budget <= 0: break
+		_load_chunk(k); budget -= 1
+	for k: Vector2i in live.keys():
+		if k.x < a.x - 1 or k.x > b.x + 1 or k.y < a.y - 1 or k.y > b.y + 1: _drop(k)
+
+func _load_chunk(k: Vector2i) -> void:
+	var r: Array = index["%d,%d" % [k.x, k.y]]; file.seek(int(r[0])); var b := file.get_buffer(int(r[1])).decompress(int(r[2]), FileAccess.COMPRESSION_DEFLATE); var o := 0; var root := Node2D.new(); var pal: Texture2D = load("res://data/palette.png")
+	for i in 3:
+		var nv := int(r[3 + i * 2]); var ni := int(r[4 + i * 2])
+		if ni == 0: continue
+		var arr := []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = b.slice(o, o + nv * 8).to_vector2_array(); o += nv * 8
+		arr[Mesh.ARRAY_TEX_UV] = b.slice(o, o + nv * 8).to_vector2_array(); o += nv * 8; arr[Mesh.ARRAY_INDEX] = b.slice(o, o + ni * 4).to_int32_array(); o += ni * 4
+		var am := ArrayMesh.new(); am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_FLAG_USE_2D_VERTICES)
+		var mi := MeshInstance2D.new(); mi.mesh = am; mi.texture = pal; mi.material = mat; mi.z_index = i; root.add_child(mi)
+	var pr := b.slice(o).to_int32_array(); var low := PropLayer.new(); var high := PropLayer.new(); var hz := []; low.z_index = 3; high.z_index = 12; var cells: Array[Vector2i] = []
+	for i in range(0, pr.size() - 2, 3):
+		var n: String = city.props[pr[i]]; var p := Vector2(pr[i + 1], pr[i + 2])
+		(high if n in CANOPY else low).items.append([n, p])
+		if n.begins_with("pothole") or n.begins_with("steam") or n.begins_with("rubble"): hz.append([n, p])
+		if RADIUS.has(n):
+			var ck := Vector2i(p / 128.0)
+			if not solid.has(ck): solid[ck] = []
+			solid[ck].append(Vector3(p.x, p.y, RADIUS[n])); cells.append(ck)
+	low.cells = cells; hazards[k] = hz; root.add_child(low); root.add_child(high); add_child(root); live[k] = [root, cells]
+func _drop(k: Vector2i) -> void:
+	for ck: Vector2i in live[k][1]: solid.erase(ck)
+	(live[k][0] as Node).queue_free(); live.erase(k); hazards.erase(k)
+
+func prop_hit(p: Vector2, r: float) -> Vector3:
+	var c := Vector2i(p / 128.0)
+	for i in range(c.x - 1, c.x + 2):
+		for j in range(c.y - 1, c.y + 2):
+			var l: Variant = solid.get(Vector2i(i, j))
+			if l == null: continue
+			for q: Vector3 in l:
+				var d := r + q.z
+				if absf(p.x - q.x) < d and absf(p.y - q.y) < d and p.distance_squared_to(Vector2(q.x, q.y)) < d * d: return q
+	return Vector3.ZERO
+
+class PropLayer extends Node2D:
+	var items: Array = []
+	var cells: Array[Vector2i]
+	func _draw() -> void:
+		for q: Array in items:
+			var s: Array = WorldView.spr[q[0]]; draw_texture_rect_region(WorldView.atlas, Rect2(q[1] - s[1], s[0].size), s[0])
