@@ -76,6 +76,8 @@ var fx: Array = []
 var heal_t := 0.0
 var strike_cd := 0.0
 var flash := 0.0
+var last_why := ""
+var causes := {}
 var _said := {}
 var _tick := 0
 var perks: Dictionary = {}
@@ -211,6 +213,7 @@ func _ride(dt: float) -> void:
 	if v > 120 and down <= 0:
 		clean += dt
 		if carrying(): gain_flow(dt * (1.5 if clean > 6 else 0.9))
+	if clean > 8 and hp < hp_max: hp = minf(hp_max, hp + 0.4 * dt)
 	if parts.has("thermos") and hp < hp_max: hp = minf(hp_max, hp + 0.35 * dt)
 	var hitch := pos - Vector2.from_angle(heading) * 28; var tb := hitch - Vector2.from_angle(trailer_ang) * 44; tb -= vel * dt; trailer_ang = (hitch - tb).angle()
 	if bag == "trailer" and down <= 0:
@@ -278,13 +281,14 @@ func gain_flow(v: float) -> void:
 func near_miss(v: float) -> void: near += 1; gain_flow(v)
 
 func hurt(v: float, why: String) -> void:
-	hp -= v; hits += 1; clean = 0; flow = maxf(0, flow - 2); flash = 0.25; var c := 25.0 * hp_max / 100.0; var n := int((hp_max - hp) / c)
+	hp -= v; hits += 1; causes[why] = int(causes.get(why, 0)) + 1; clean = 0; flow = maxf(0, flow - 2); flash = 0.25; var c := 25.0 * hp_max / 100.0; var n := int((hp_max - hp) / c)
 	if injuries.size() < mini(n, 5) and hp > 0:
 		var pool: Array = ["wrist", "ankle", "ribs", "head", "wheel"].filter(func(k: String) -> bool: return not inj(k) and not (k == "wheel" and bike.has("reinforced")))
 		if why == "pothole" and "wheel" in pool: pool = ["wheel"]
 		if not pool.is_empty(): var k: String = pool[rng.randi() % pool.size()]; injuries.append(k); pop(pos + Vector2(0, -46), Items.INJURY[k][0] + "!", UI.RED)
 	if hp <= 0: hp = 0; finish("YOU GOT CARTED OFF")
 func crash(v: Vector2, dmg: float) -> void:
+	if OS.has_environment("RUSH_DEBUG"): _debug_crash()
 	shake = 9; Sound.play("crash"); inv = 2.6; down = 1.25; vel = v; speed = 0; spin = 12; pop(pos + Vector2(0, -30), "CRASH!", UI.RED); clean = 0
 	if parts.has("helmet") and helmet_ready: helmet_ready = false; hits += 1; pop(pos + Vector2(0, -46), "HELMET!", UI.GRN)
 	else: hurt(dmg, "car")
@@ -379,10 +383,16 @@ func finish(why: String) -> void:
 	if over: return
 	over = true; frozen = true
 	for k in ["bike_loop", "parade_loop", "riot_loop", "crowd_loop"]: Sound.loop(k, false)
-	ended.emit(result(why))
+	last_why = why; ended.emit(result(why))
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and world: world = null
 func _enter_tree() -> void:
 	if is_inside_tree(): get_viewport().size_changed.connect(_resize)
 func _exit_tree() -> void:
 	if get_viewport().size_changed.is_connected(_resize): get_viewport().size_changed.disconnect(_resize)
+func _debug_crash() -> void:
+	var n: Traffic.Car = null; var bd := 1e9
+	for c in traffic.cars:
+		if c.pos.distance_to(pos) < bd: bd = c.pos.distance_to(pos); n = c
+	if n == null: return
+	var e := city.edges[edge_now.e]; print("  crash t=%.0f me v=%.0f car=%s v=%.0f rel=%.0f deg turning=%s parked=%s door=%.1f ahead=%.0f side=%.0f gap=%.0f street=%s w=%.0f s=%.0f/%.0f off=%.0f light=%d" % [t, vel.length(), n.kind, n.v, rad_to_deg(wrapf(heading - n.h, -PI, PI)), not n.turn.is_empty(), n.parked > 0, n.door, (pos - n.pos).dot(Vector2.from_angle(n.h)), (pos - n.pos).cross(Vector2.from_angle(n.h)), n.gap, e.name, e.w, edge_now.s, e.length, edge_now.off, city.light(e.b, e.group[1])])

@@ -14,14 +14,15 @@ func step(dt: float) -> void:
 	if changed: r.closures = r.closures.filter(func(c: Dictionary) -> bool: return c.left > 0); _apply()
 	var n := near(r.pos)
 	if not n.is_empty() and n.open: pushing = true
-	if next <= 0: next = 8.0 if not _start() else r.rng.randf_range(100, 160) * clampf(r.length / 1200.0, 0.4, 1.0)
+	if next <= 0: next = 0.05 if not _start() else r.rng.randf_range(100, 160) * clampf(r.length / 1200.0, 0.4, 1.0)
 
 func _apply() -> void:
-	var all := {}
+	var all := {}; var shut := {}
 	for c in r.closures:
 		if not r.opens(c.kind):
 			for e: int in c.edges: all[e] = 1
-	r.city.set_closed(all)
+			for n: int in c.nodes: shut[n] = 1
+	r.city.set_closed(all, shut)
 
 func _start() -> bool:
 	if r.closures.size() >= 3: return true
@@ -30,7 +31,7 @@ func _start() -> bool:
 	return start(kinds[r.rng.randi() % kinds.size()])
 ## Try to shut an area on or near the way the rider is going. Returns false if no fair place was found.
 func start(kind: String, force_at := Vector2.INF) -> bool:
-	for tries in 12:
+	for tries in (12 if force_at != Vector2.INF else 1):      # one try per frame keeps the game smooth
 		var target := r.pos + Vector2.from_angle(r.rng.randf() * TAU) * 3500
 		if not r.jobs.is_empty(): target = r.jobs[0].at
 		var c := r.pos.lerp(target, r.rng.randf_range(0.35, 0.75)) + Vector2(r.rng.randf_range(-900, 900), r.rng.randf_range(-900, 900))
@@ -40,11 +41,13 @@ func start(kind: String, force_at := Vector2.INF) -> bool:
 			var ne := r.city.nearest_edge(c, 2, true)
 			if ne.is_empty(): continue
 			name = r.city.edges[ne.e].name
-			for e in r.city.edges:
-				if e.name == name and not e.lanes.is_empty() and rect.grow_individual(900, 0, 900, 0).has_point(e.pts[0]): edges.append(e.i); nodes[e.a] = 1; nodes[e.b] = 1
+			for z: int in r.city.by_name[name]:
+				var e := r.city.edges[z]
+				if not e.lanes.is_empty() and rect.grow_individual(900, 0, 900, 0).has_point(e.pts[0]): edges.append(e.i); nodes[e.a] = 1; nodes[e.b] = 1
 			if edges.size() < 6: continue
 		else:
-			for e in r.city.edges:
+			for z: int in r.city.edges_in(rect):
+				var e := r.city.edges[z]
 				if e.kind < City.K.GREENWAY and e.kind != City.K.DRIVE and rect.has_point(e.pts[0]) and rect.has_point(e.pts[-1]): edges.append(e.i); nodes[e.a] = int(nodes.get(e.a, 0)) + 1; nodes[e.b] = int(nodes.get(e.b, 0)) + 1
 			if edges.size() < 10: continue
 			for n: int in nodes.keys():

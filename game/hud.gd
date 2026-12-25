@@ -68,7 +68,7 @@ func _paint() -> void:
 func _flash(z: Vector2) -> void:
 	if run.flash <= 0: return
 	for i in 4:
-		var c := Color(UI.BOX, 0.62 - i * 0.15); var a := i * 5.0
+		var c := Color(UI.BOX, 0.34 - i * 0.08); var a := i * 5.0
 		canvas.draw_rect(Rect2(a, a, z.x - a * 2, 5), c); canvas.draw_rect(Rect2(a, z.y - a - 5, z.x - a * 2, 5), c)
 		canvas.draw_rect(Rect2(a, a + 5, 5, z.y - a * 2 - 10), c); canvas.draw_rect(Rect2(z.x - a - 5, a + 5, 5, z.y - a * 2 - 10), c)
 

@@ -37,6 +37,7 @@ var credit := ""
 var cp: Rect2
 var minimap: Texture2D
 var grid: Dictionary = {}
+var by_name: Dictionary = {}
 var door_grid: Dictionary = {}
 var astar: Router
 var dir := Vector2.RIGHT     # set by at()
@@ -45,9 +46,10 @@ var clock := 0.0             # traffic light time
 class Router extends AStar2D:
 	var cost: Dictionary = {}
 	var closed: Dictionary = {}       # edge pairs shut by an event
+	var shut: Dictionary = {}         # junctions shut by a parade
 	func _compute_cost(u: int, v: int) -> float:
 		var k := u * 65536 + v
-		return cost.get(k, 1e9) + (1e7 if closed.has(k) else 0.0)
+		return cost.get(k, 1e9) + (1e7 if closed.has(k) or shut.has(v) or shut.has(u) else 0.0)
 	func _estimate_cost(u: int, v: int) -> float: return get_point_position(u).distance_to(get_point_position(v)) * 0.98
 
 static func get_city() -> City:
@@ -72,7 +74,11 @@ func _load() -> void:
 		e.length = maxf(l, 0.1); e.w = q.w; e.walk = q.s; e.a = int(q.a); e.b = int(q.b); e.x0 = q.x[0]; e.x1 = q.x[1]; e.cw0 = q.c[0]; e.cw1 = q.c[1]
 		e.inner = q.i == 1; e.oneway = q.o == 1; e.has_bike = not (q.y as Array).is_empty(); e.bike = q.y[0] if e.has_bike else 0.0
 		for o: Array in q.l: e.lanes.append(Vector2(o[0], o[1]))
-		edges.append(e); var s := 0.0; var seen := {}
+		# leave a rider's width of room beside the cars on narrow streets
+		if e.lanes.size() == 1 and e.w < 70: e.lanes[0].x = e.w * 0.5 - 20
+		elif e.lanes.size() == 2 and not e.oneway and e.w < 110: for z in 2: e.lanes[z].x = 20.0 * signf(e.lanes[z].x)
+		if not by_name.has(e.name): by_name[e.name] = PackedInt32Array()
+		by_name[e.name].append(e.i); edges.append(e); var s := 0.0; var seen := {}
 		while s <= e.length + 199.0:
 			var p := at(e, minf(s, e.length)); var key := Vector2i(int(p.x) / GRID, int(p.y) / GRID)
 			if not seen.has(key):
@@ -144,6 +150,12 @@ func nearest_edge(p: Vector2, reach := 1, cars_only := false) -> Dictionary:
 					var t := clampf((p - a).dot(ab) / l2, 0.0, 1.0); var o := p - a - ab * t; var dd := o.length_squared()
 					if dd < best: best = dd; r = {"e": q, "s": e.cum[k - 1] + sqrt(l2) * t, "off": signf(ab.cross(o)) * sqrt(dd), "d": sqrt(dd)}
 	return r
+func edges_in(q: Rect2) -> Array:
+	var out := {}
+	for x in range(int(q.position.x) / GRID, int(q.end.x) / GRID + 1):
+		for y in range(int(q.position.y) / GRID, int(q.end.y) / GRID + 1):
+			for i: int in grid.get(Vector2i(x, y), []): out[i] = true
+	return out.keys()
 func edge_name(i: int) -> String: return edges[i].name
 func street_name(p: Vector2) -> String:
 	var r := nearest_edge(p)
@@ -163,8 +175,8 @@ func hood_pos(n: String) -> Vector2:
 		if h[0] == n: return Vector2(h[1], h[2])
 	return Vector2(hoods[9][1], hoods[9][2])
 
-func set_closed(list: Dictionary) -> void:
-	astar.closed.clear()
+func set_closed(list: Dictionary, junctions := {}) -> void:
+	astar.closed.clear(); astar.shut = junctions
 	for i: int in list: var e := edges[i]; astar.closed[e.a * 65536 + e.b] = 1; astar.closed[e.b * 65536 + e.a] = 1
 ## Street route between two points, avoiding closed streets. `last_len` holds its length, 1e7 or more if only a closed way exists.
 var last_len := 0.0

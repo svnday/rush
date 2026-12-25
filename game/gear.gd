@@ -41,7 +41,8 @@ func step(dt: float) -> void:
 		var R: float = [0, 170, 220, 230, 240, 320, 340][w] * reach(); var n := 0
 		for c in r.traffic.cars:
 			if c.parked <= 0 and c.v > 30 and c.pos.distance_to(r.pos) < R: c.held = [0, 1.6, 1.8, 2.6, 2.7, 3.0, 1.2][w]; n += 1
-		if n: cd.whistle = [0, 8.0, 7.5, 7.0, 5.0, 4.5, 0.5][w]; r.fx.append({"k": "ring", "p": r.pos, "t": 0.4, "r": R, "h": r.heading}) if w < 6 else null; Sound.play("whistle", -10)
+		if n: cd.whistle = [0, 8.0, 7.5, 7.0, 5.0, 4.5, 0.5][w]; Sound.play("whistle", -10)
+		if n and w < 6: r.fx.append({"k": "ring", "p": r.pos, "t": 0.4, "r": R, "h": r.heading})
 	var haste := 0.8 if r.parts.has("basket") else 1.0; var bg := lv("bagel")
 	if bg and _ready_("bagel"):
 		var T := []

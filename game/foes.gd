@@ -56,6 +56,9 @@ func _ride(x: Foe, dt: float) -> void:
 	var e := r.city.edges[x.e]; x.s += x.d * x.v * dt
 	for c in r.traffic.cars:      # swing around whatever is in the lane
 		if c.v < 40 and c.pos.distance_squared_to(x.pos) < 120 * 120 and absf(c.off - x.off) < 24 and c.e == x.e and (c.s - x.s) * x.d > 0: x.cd = 0.6
+	if x.st == 0: x.st = 1 if r.rng.randf() < 0.35 else 2      # one in three picks a fight
+	var gp := (r.pos - x.pos).dot(Vector2.from_angle(x.h))
+	if x.st == 2 and gp > 0 and gp < 170 and absf((r.pos - x.pos).cross(Vector2.from_angle(x.h))) < 36: x.cd = 0.5
 	var want: float = (e.bike if e.has_bike else e.w * 0.3 * x.d) + (34.0 * (-signf(e.bike) if e.has_bike else -x.d) if x.cd > 0 else 0.0); x.off = move_toward(x.off, want, 70 * dt)
 	if x.s < 0 or x.s > e.length:
 		var end := 1 if x.s > e.length else 0; var j := r.city.nodes[e.b if end else e.a]; var best := 9.0; var g: City.Leg = null
@@ -123,7 +126,7 @@ func _touch(x: Foe) -> void:
 	var rad := 34.0 if x.kind in ["rival", "ebike"] else (28.0 if x.kind == "king" else 20.0)
 	if d >= rad or r.inv > 0: return
 	match x.kind:
-		"rival", "ebike": r.speed *= 0.35; r.inv = 1; r.shake = 5; Sound.play("hit"); r.pop(r.pos + Vector2(0, -34), "OUTTA MY WAY!", UI.RED); x.off += signf(x.off - 0.01) * -14; r.hurt(6, "rival")
+		"rival", "ebike": r.speed *= 0.35; r.inv = 1; r.shake = 5; Sound.play("hit"); r.pop(r.pos + Vector2(0, -34), "OUTTA MY WAY!", UI.RED); x.off += signf(x.off - 0.01) * -14; r.hurt(5, "rival")
 		"king": r.speed *= 0.3; r.vel = -q.normalized() * 40; r.inv = 0.8; Sound.play("scrape"); r.pop(x.pos + Vector2(0, -30), "MIND THE KINGDOM!"); if sp > 120: r.hurt(4, "king")
 		"mascot": r.speed *= 0.45; r.inv = 0.8; Sound.play("brush"); r.pop(x.pos + Vector2(0, -30), "NO TIP?!"); x.out = 0.5; x.fling = q.normalized() * 120; x.t = 99
 		_: r.speed *= 0.4; r.inv = 1; r.shake = 4; Sound.play("hit"); r.pop(x.pos + Vector2(0, -26), "HEY!"); x.out = 0.6; x.fling = q.normalized() * 130; r.hurt(5 if x.kind == "sprinter" else 4, x.kind)

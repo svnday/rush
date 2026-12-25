@@ -159,10 +159,10 @@ func _contacts(f: Vector2, sd: Vector2, sp: float) -> void:
 				r.speed *= 0.9 if r.parts.has("elbow") else 0.8; r.inv = 0.3; Sound.play("brush", -6)
 				if r.rng.randf() < 0.3: r.pop(x.pos + Vector2(0, -22), SAY[r.rng.randi() % SAY.size()])
 			elif r.inv <= 0 and sp > 45:
-				r.speed *= 0.32; r.vel *= 0.4; r.inv = 1; r.shake = 4; Sound.play("hit"); r.pop(x.pos + Vector2(0, -22), MAD[r.rng.randi() % MAD.size()]); r.hurt(4, "ped")
+				r.speed *= 0.32; r.vel *= 0.4; r.inv = 1; r.shake = 4; Sound.play("hit"); r.pop(x.pos + Vector2(0, -22), MAD[r.rng.randi() % MAD.size()]); r.hurt(3, "ped")
 				if r.over: return
 			shove(x, b + f * 8, 130); x.near = 2
-		elif q < 28 and sp > 135 and x.near <= 0 and x.st != SHOVED: x.near = 3; r.near_miss(1.7); r.fx.append({"k": "near", "p": x.pos, "t": 0.35})
+		elif q < 28 and sp > 135 and x.near <= 0 and x.st != SHOVED: x.near = 3; r.near_miss(1.2); r.fx.append({"k": "near", "p": x.pos, "t": 0.35})
 func sweep(p: Vector2, rad: float) -> void:
 	for x: Ped in around(p):
 		if x.st != SHOVED and x.pos.distance_squared_to(p) < rad * rad: shove(x, x.pos - p, 90, 0.5)

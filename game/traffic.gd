@@ -185,7 +185,10 @@ func _hit(c: Car) -> void:
 		var o := q + rh * t; var a := o.dot(f); var b := o.dot(sd); var ox := c.hl + 6 - absf(a); var oy := c.hw + 6 - absf(b)
 		if ox > 0 and oy > 0:
 			var n := f * signf(a) if ox < oy else sd * signf(b); var cv := f * c.v; var into := (cv - r.vel).dot(n)
-			if into > 95 and r.inv <= 0 and r.down <= 0: r.crash(n * 170 + cv * 0.4, 18 if into > 190 else 12); if r.over: return
+			if into > 95 and r.inv <= 0 and r.down <= 0 and c.v < 45:      # riding into a stopped car is a bump, not a crash
+				r.speed *= 0.15; r.vel = n * 60; r.inv = 0.9; r.shake = 5; Sound.play("scrape"); r.pop(r.pos + Vector2(0, -30), "OOF", UI.RED); r.hurt(5 if into > 160 else 3, "car")
+				if r.over: return
+			elif into > 95 and r.inv <= 0 and r.down <= 0: r.crash(n * 170 + cv * 0.4, 15 if into > 190 else 10); if r.over: return
 			elif r.down <= 0:
 				r.speed *= 1 - minf(1, 1.0 / 60 * 2.2)
 				if c.scr < r.t and (r.vel - cv).length() > 120: c.scr = r.t + 1.5; Sound.play("scrape"); r.pop(r.pos + Vector2(0, -30), "SCRAPE!", UI.YEL)

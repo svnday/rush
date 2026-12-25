@@ -11,6 +11,9 @@ var live: Dictionary = {}
 var solid: Dictionary = {}       # Vector2i(128 px cell) -> Array of Vector3(x, y, radius)
 var hazards: Dictionary = {}     # chunk -> Array of [name, pos]
 var city: City
+var jobs: Dictionary = {}       # chunk -> [task id, result]
+var queue: Array = []           # finished pieces waiting for the renderer, one per frame
+var lock := Mutex.new()
 static var atlas: Texture2D
 static var spr: Dictionary = {}
 
@@ -38,37 +41,67 @@ void fragment() {
 	var pj: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/palette.json")); mat.set_shader_parameter("walk_u", (pj.walk + 0.5) / 256.0); mat.set_shader_parameter("road_u", (pj.road + 0.5) / 256.0)
 
 func update_view(c: Vector2, half: Vector2, budget := 2) -> void:
-	var m := 260.0; var a := Vector2i(((c - half) - Vector2(m, m)) / 1024.0); var b := Vector2i(((c + half) + Vector2(m, m)) / 1024.0); var want: Array[Vector2i] = []
+	var m := 420.0; var a := Vector2i(((c - half) - Vector2(m, m)) / 1024.0); var b := Vector2i(((c + half) + Vector2(m, m)) / 1024.0); var want: Array[Vector2i] = []
 	for x in range(maxi(a.x, 0), b.x + 1):
 		for y in range(maxi(a.y, 0), b.y + 1):
 			var k := Vector2i(x, y)
 			if not live.has(k) and index.has("%d,%d" % [x, y]): want.append(k)
 	want.sort_custom(func(u: Vector2i, v: Vector2i) -> bool: return (Vector2(u) * 1024 + Vector2(512, 512)).distance_squared_to(c) < (Vector2(v) * 1024 + Vector2(512, 512)).distance_squared_to(c))
-	for k in want:
-		if budget <= 0: break
-		_load_chunk(k); budget -= 1
+	if budget > 20:
+		for k in want: _load_chunk(k)
+		while not queue.is_empty(): _hand_over(queue.pop_front())
+	else:
+		for k in want:
+			if not jobs.has(k) and jobs.size() < 6: _request(k)
+		for k: Vector2i in jobs.keys():
+			if WorkerThreadPool.is_task_completed(jobs[k][0]): WorkerThreadPool.wait_for_task_completion(jobs[k][0]); _finish(k); break
+		if not queue.is_empty(): _hand_over(queue.pop_front())
 	for k: Vector2i in live.keys():
 		if k.x < a.x - 1 or k.x > b.x + 1 or k.y < a.y - 1 or k.y > b.y + 1: _drop(k)
 
+## Reading and unpacking happens on worker threads; only handing the finished meshes to the renderer happens here.
 func _load_chunk(k: Vector2i) -> void:
-	var r: Array = index["%d,%d" % [k.x, k.y]]; file.seek(int(r[0])); var b := file.get_buffer(int(r[1])).decompress(int(r[2]), FileAccess.COMPRESSION_DEFLATE); var o := 0; var root := Node2D.new(); var pal: Texture2D = load("res://data/palette.png")
+	if live.has(k): return
+	if jobs.has(k): WorkerThreadPool.wait_for_task_completion(jobs[k][0]); _finish(k); return
+	var o := {}; _unpack(k, o); jobs[k] = [-1, o]; _finish(k)
+func _request(k: Vector2i) -> void:
+	var o := {}; jobs[k] = [WorkerThreadPool.add_task(_unpack.bind(k, o)), o]
+func _unpack(k: Vector2i, out: Dictionary) -> void:
+	var r: Array = index["%d,%d" % [k.x, k.y]]; lock.lock(); file.seek(int(r[0])); var z := file.get_buffer(int(r[1])); lock.unlock()
+	var b := z.decompress(int(r[2]), FileAccess.COMPRESSION_DEFLATE); var o := 0; var layers := []
 	for i in 3:
-		var nv := int(r[3 + i * 2]); var ni := int(r[4 + i * 2])
-		if ni == 0: continue
-		var arr := []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = b.slice(o, o + nv * 8).to_vector2_array(); o += nv * 8
-		arr[Mesh.ARRAY_TEX_UV] = b.slice(o, o + nv * 8).to_vector2_array(); o += nv * 8; arr[Mesh.ARRAY_INDEX] = b.slice(o, o + ni * 4).to_int32_array(); o += ni * 4
-		var am := ArrayMesh.new(); am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_FLAG_USE_2D_VERTICES)
-		var mi := MeshInstance2D.new(); mi.mesh = am; mi.texture = pal; mi.material = mat; mi.z_index = i; root.add_child(mi)
-	var pr := b.slice(o).to_int32_array(); var low := PropLayer.new(); var high := PropLayer.new(); var hz := []; low.z_index = 3; high.z_index = 12; var cells: Array[Vector2i] = []
+		var nv := int(r[3 + i * 2]); var ni := int(r[4 + i * 2]); var parts := []
+		if ni > 0:
+			var v := b.slice(o, o + nv * 8).to_vector2_array(); o += nv * 8; var u := b.slice(o, o + nv * 8).to_vector2_array(); o += nv * 8; var t := b.slice(o, o + ni * 4).to_int32_array(); o += ni * 4
+			var arr := []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = v; arr[Mesh.ARRAY_TEX_UV] = u; arr[Mesh.ARRAY_INDEX] = t; parts.append(arr)
+		layers.append(parts)
+	var pr := b.slice(o).to_int32_array(); var low := []; var high := []; var hz := []; var sol := {}
 	for i in range(0, pr.size() - 2, 3):
 		var n: String = city.props[pr[i]]; var p := Vector2(pr[i + 1], pr[i + 2])
-		(high if n in CANOPY else low).items.append([n, p])
+		(high if n in CANOPY else low).append([n, p])
 		if n.begins_with("pothole") or n.begins_with("steam") or n.begins_with("rubble"): hz.append([n, p])
 		if RADIUS.has(n):
 			var ck := Vector2i(p / 128.0)
-			if not solid.has(ck): solid[ck] = []
-			solid[ck].append(Vector3(p.x, p.y, RADIUS[n])); cells.append(ck)
-	low.cells = cells; hazards[k] = hz; root.add_child(low); root.add_child(high); add_child(root); live[k] = [root, cells]
+			if not sol.has(ck): sol[ck] = []
+			sol[ck].append(Vector3(p.x, p.y, RADIUS[n]))
+	out.layers = layers; out.low = low; out.high = high; out.hz = hz; out.solid = sol
+func _finish(k: Vector2i) -> void:
+	var o: Dictionary = jobs[k][1]; jobs.erase(k); var root := Node2D.new(); var pal: Texture2D = load("res://data/palette.png"); live[k] = [root, o.solid.keys()]
+	for ck: Vector2i in o.solid:
+		if solid.has(ck): solid[ck].append_array(o.solid[ck])
+		else: solid[ck] = o.solid[ck]
+	hazards[k] = o.hz; add_child(root)
+	for i in 3:
+		for arr: Array in o.layers[i]: queue.append([root, i, arr, pal])
+	queue.append([root, 3, o.low, null]); queue.append([root, 12, o.high, null])
+func _hand_over(q: Array) -> void:
+	if not is_instance_valid(q[0]): return
+	if q[3] == null: var pl := PropLayer.new(); pl.items = q[2]; pl.z_index = q[1]; q[0].add_child(pl); return
+	var am := ArrayMesh.new(); am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, q[2], [], {}, Mesh.ARRAY_FLAG_USE_2D_VERTICES)
+	var mi := MeshInstance2D.new(); mi.mesh = am; mi.texture = q[3]; mi.material = mat; mi.z_index = q[1]; q[0].add_child(mi)
+func _exit_tree() -> void:
+	for k: Vector2i in jobs: if jobs[k][0] >= 0: WorkerThreadPool.wait_for_task_completion(jobs[k][0])
+	jobs.clear()
 func _drop(k: Vector2i) -> void:
 	for ck: Vector2i in live[k][1]: solid.erase(ck)
 	(live[k][0] as Node).queue_free(); live.erase(k); hazards.erase(k)
@@ -86,7 +119,6 @@ func prop_hit(p: Vector2, r: float) -> Vector3:
 
 class PropLayer extends Node2D:
 	var items: Array = []
-	var cells: Array[Vector2i]
 	func _draw() -> void:
 		for q: Array in items:
 			var s: Array = WorldView.spr[q[0]]; draw_texture_rect_region(WorldView.atlas, Rect2(q[1] - s[1], s[0].size), s[0])

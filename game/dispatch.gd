@@ -24,9 +24,9 @@ func _make() -> Dictionary:
 	if cap >= 8 and x < 0.35: size = 6
 	elif cap >= 5 and x < 0.45: size = 3
 	var hot := size == 1 and r.rng.randf() < 0.6; var f: Array = (HUGE if size == 6 else (BIG if size == 3 else (FOOD if hot else COLD))); var g: Array = f[r.rng.randi() % f.size()]
-	var a := _door(r.pos, 500, 2200, size == 6)
+	var a := _door(r.pos, 350, 900 + 900 * k, size == 6)
 	if a < 0: return {}
-	var far := lerpf(2600, 6500, minf(1, k * 1.6 + r.done * 0.03)); var b := _door(r.city.door_pos(a), far * 0.6, far * 1.35, size == 6)
+	var far := lerpf(2000, 5600, minf(1, k * 1.1 + r.done * 0.03)); var b := _door(r.city.door_pos(a), far * 0.6, far * 1.35, size == 6)
 	if b < 0: return {}
 	var p := r.city.door_pos(a); var q := r.city.door_pos(b); r.city.route(r.pos, p); var l1 := r.city.last_len; r.city.route(p, q); var l2 := r.city.last_len
 	if l1 > 1e6 or l2 > 1e6: return {}
@@ -69,10 +69,11 @@ func _pickup(j: Dictionary) -> void:
 	Sound.play("pickup"); r.pop(r.pos + Vector2(0, -40), "GOT THE " + str(j.food).trim_prefix("A "), UI.YEL)
 func _drop(j: Dictionary) -> void:
 	var fr: float = clampf(j.left / maxf(1, j.total), 0, 1); var tip := roundi(j.pay * 0.5) if j.late else roundi(j.pay * (1.0 + fr) * (1.0 + 0.05 * mini(r.combo, 10)))
-	r.jobs.erase(j); r.tips += tip; r.done += 1; r.heal(6); r.helmet_ready = true; Sound.play("drop"); Sound.play("cash", -6); r.fx.append({"k": "drop", "p": j.at, "t": 1.2}); r.pop(r.pos + Vector2(0, -40), "+$%d" % tip, UI.GRN)
+	r.jobs.erase(j); r.tips += tip; r.done += 1; r.heal(10); r.helmet_ready = true; Sound.play("drop"); Sound.play("cash", -6); r.fx.append({"k": "drop", "p": j.at, "t": 1.2}); r.pop(r.pos + Vector2(0, -40), "+$%d" % tip, UI.GRN)
 	if not j.late:
 		r.combo += 1; r.best_combo = maxi(r.best_combo, r.combo); r.flow += 4
-		if fr > 0.38: r.pop(r.pos + Vector2(0, -56), "FAST DROP!", UI.YEL); r.flow += r.flow_need * 0.35; r.offers_waiting.append("FAST DELIVERY") if r.done % 2 == 1 or not r.ready_to_evolve().is_empty() else null
+		if fr > 0.38: r.pop(r.pos + Vector2(0, -56), "FAST DROP!", UI.YEL); r.flow += r.flow_need * 0.35
+		if fr > 0.38 and (r.done % 2 == 1 or not r.ready_to_evolve().is_empty()): r.offers_waiting.append("FAST DELIVERY")
 	next_call = minf(next_call, 0.5)
 ## Bodegas, clinics and bike shops keep fixed addresses: every so-many-th door is one.
 func find_services() -> void:
