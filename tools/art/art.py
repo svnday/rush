@@ -1,4 +1,5 @@
 import random, math
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 S=8; INK=(26,20,36)
 font=ImageFont.load_default_imagefont()
@@ -14,20 +15,16 @@ class P:
   def pg(s,pts,c): s.d.polygon([(x*S,y*S) for x,y in pts],fill=s.c(c))
   def rc(s,a,b,x,y,c): s.d.rectangle([a*S,b*S,x*S-1,y*S-1],fill=s.c(c))
   def out(s,rot=0,flip=False,outline=True):
+    """Rotate the supersampled canvas (degrees, counter-clockwise), shrink it to art pixels, snap to the palette, ink the edge."""
     im=s.im.rotate(rot,Image.BICUBIC,expand=False) if rot else s.im
-    a=im.getchannel("A"); bg=Image.new("RGB",im.size,INK); bg.paste(im.convert("RGB"),(0,0),a)
-    sm=im.resize((s.w,s.h),Image.BOX); pal=list(s.cols); o=Image.new("RGBA",(s.w,s.h),(0,0,0,0))
-    pm=im.convert("RGBa").resize((s.w,s.h),Image.BOX).convert("RGBA"); A=sm.getchannel("A").load(); px=pm.load(); op=o.load()
-    for y in range(s.h):
-      for x in range(s.w):
-        if A[x,y]>105:
-          r,g,b,_=px[x,y]; op[x,y]=min(pal,key=lambda c:(c[0]-r)**2+(c[1]-g)**2+(c[2]-b)**2)+(255,)
+    solid=np.asarray(im.getchannel("A").resize((s.w,s.h),Image.BOX))>105
+    rgb=np.asarray(im.convert("RGBa").resize((s.w,s.h),Image.BOX).convert("RGBA"))[...,:3].astype(np.int32)
+    pal=np.array(list(s.cols),np.int32); o=np.zeros((s.h,s.w,4),np.uint8)
+    q=rgb[solid]; o[solid,:3]=pal[((q[:,None,:]-pal[None])**2).sum(2).argmin(1)]; o[solid,3]=255
     if outline:
-      o2=o.copy(); q=o2.load()
-      for y in range(s.h):
-        for x in range(s.w):
-          if op[x,y][3]==0 and any(0<=x+i<s.w and 0<=y+j<s.h and op[x+i,y+j][3] for i,j in((1,0),(-1,0),(0,1),(0,-1))): q[x,y]=INK+(255,)
-      o=o2
+      m=np.pad(solid,1); edge=(m[:-2,1:-1]|m[2:,1:-1]|m[1:-1,:-2]|m[1:-1,2:])&~solid
+      o[edge]=INK+(255,)
+    o=Image.fromarray(o,"RGBA")
     return o.transpose(Image.FLIP_LEFT_RIGHT) if flip else o
 SK=[(240,196,158),(198,140,100),(134,88,62),(224,172,130)]
 def courier(bike="road",bag="cube",jacket=(250,206,60),bagc=(232,72,52),skin=(198,140,100),frame=(64,196,220),helmet=(245,245,240)):
