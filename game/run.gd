@@ -290,6 +290,7 @@ func hurt(v: float, why: String) -> void:
 func crash(v: Vector2, dmg: float) -> void:
 	if OS.has_environment("RUSH_DEBUG"): _debug_crash()
 	shake = 9; Sound.play("crash"); inv = 2.6; down = 1.25; vel = v; speed = 0; spin = 12; pop(pos + Vector2(0, -30), "CRASH!", UI.RED); clean = 0
+	crowd.gawk()
 	if parts.has("helmet") and helmet_ready: helmet_ready = false; hits += 1; pop(pos + Vector2(0, -46), "HELMET!", UI.GRN)
 	else: hurt(dmg, "car")
 func heal(v: float) -> void: hp = minf(hp_max, hp + v)

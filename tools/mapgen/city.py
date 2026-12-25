@@ -122,7 +122,7 @@ def col(c):
         PIX[c] = len(PAL); PAL.append(c)
     return PIX[c]
 def mul(c, f): return tuple(v * f for v in c)
-def q8(c): return tuple(round(v / 6) * 6 for v in c)
+def q8(c): return tuple(round(v / 9) * 9 for v in c)
 def tris(p):
     try: return shapely.constrained_delaunay_triangles(p).geoms
     except shapely.errors.GEOSException: pass

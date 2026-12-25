@@ -1,16 +1,20 @@
 class_name Crowd extends RefCounted
 ## Pedestrians: they keep to sidewalks, wait for the light, cross at crosswalks, and get pushed aside, never hurt.
 
-enum {WALK, WAIT, CROSS, SHOVED, STAND, READ, JOG, DARE}
+enum {WALK, WAIT, CROSS, SHOVED, STAND, READ, JOG, DARE, FOLLOW, MAD_AT, FILM}
+## Who you meet depends on where you are: indices of the 20 looks in sprites.png.
+const LOOKS := {"suits": [12, 13, 12, 13, 2, 11, 18], "tourists": [1, 7, 1, 7, 4, 10, 8], "families": [17, 16, 5, 0, 9, 17], "locals": [0, 3, 5, 6, 9, 11, 14, 15, 18, 19], "shoppers": [4, 10, 4, 10, 8, 15, 2]}
+const AREA := {"Financial District": ["suits", "suits", "locals"], "Civic Center": ["suits", "locals"], "Midtown": ["suits", "tourists", "locals", "shoppers"], "Times Square": ["tourists", "tourists", "tourists", "locals"], "SoHo": ["shoppers", "shoppers", "locals"], "Upper West Side": ["families", "locals"], "Upper East Side": ["families", "shoppers", "suits"], "Central Park": ["tourists", "families", "locals"], "Chinatown": ["locals", "shoppers", "tourists"]}
 const SAY := ["EXCUSE YOU!", "HEY!", "RUDE!", "WHOA!", "MY COFFEE!", "SERIOUSLY?"]
 const MAD := ["HEY!", "WATCH IT!", "YO!", "I'M WALKIN' HERE!", "BIKE LANE?!", "ARE YOU KIDDING ME?"]
 class Ped:
 	var pos: Vector2; var h := 0.0; var st := WALK; var was := WALK; var look := 0; var e := 0; var side := 1; var d := 1; var s := 0.0; var jit := 0.0; var spd := 34.0; var t := 0.0; var vel := Vector2.ZERO
-	var near := 0.0; var ph := 0.0; var idle := false; var to := Vector2.ZERO; var n := 0; var group := 0; var skin := "p"; var home := Vector2.ZERO; var corner := false; var dead := false
+	var near := 0.0; var ph := 0.0; var idle := false; var to := Vector2.ZERO; var n := 0; var group := 0; var skin := "p"; var home := Vector2.ZERO; var corner := false; var dead := false; var lead: Ped = null; var slot := Vector2.ZERO; var angry := false
 var r: Run
 var peds: Array[Ped] = []
 var hash_: Dictionary = {}
-const NONE: Array = []
+var scene_cd := 0.0
+var area := ""
 func _init(run: Run) -> void: r = run
 
 func density() -> float:
@@ -30,12 +34,43 @@ func around(p: Vector2) -> Array:
 		for j in range(c.y - 1, c.y + 2): var l: Variant = hash_.get(Vector2i(i, j)); if l != null: out.append_array(l)
 	return out
 
+func _look() -> int:
+	var a: Array = AREA.get(area, ["locals", "locals", "families", "shoppers"]); var l: Array = LOOKS[a[r.rng.randi() % a.size()]]; return l[r.rng.randi() % l.size()]
+func _add(p: Vector2, st: int, h: float, like: Ped = null) -> Ped:
+	if not r.city.terrain(p.x, p.y) in [City.T.WALK, City.T.PLAZA, City.T.PATH] or r.city.clearance(p.x, p.y) < 4: return null
+	var x := Ped.new(); x.look = _look(); x.pos = p; x.home = p; x.st = st; x.was = st; x.h = h; x.spd = r.rng.randf_range(30, 44); x.ph = r.rng.randf() * 9; x.jit = r.rng.randf_range(-1, 1)
+	if like: x.e = like.e; x.side = like.side; x.s = like.s; x.d = like.d
+	peds.append(x); return x
+## Small street scenes just out of view: a queue at a food cart, a ring round a street dancer, a tour group in tow, a train letting out.
+func _scene() -> void:
+	var p := r.cam.position + Vector2(r.rng.randf_range(-1, 1), r.rng.randf_range(-1, 1)) * (r.half + Vector2(330, 330))
+	if r.traffic.off_screen(p, 60) < 0: return
+	var q := r.city.nearest_edge(p)
+	if q.is_empty() or q.d > 220 or r.events.edge_shut(q.e): return
+	var e := r.city.edges[q.e]
+	if e.walk < 22 or e.length < 260: return
+	var x := Ped.new(); x.e = q.e; x.side = 1 if r.rng.randf() < 0.5 else -1; x.s = clampf(q.s, e.x0 + 60, e.length - e.x1 - 60); x.d = 1 if r.rng.randf() < 0.5 else -1; var k := r.rng.randf(); var at := _line(x, e); var along := r.city.dir
+	if r.traffic.off_screen(at, 60) < 0: return
+	if k < 0.3:      # a queue, one behind the other, along the building side
+		x.jit = 0.9; at = _line(x, e)
+		for i in r.rng.randi_range(4, 7): _add(at + along * i * 19.0, STAND, (-along).angle(), x)
+	elif k < 0.5:    # people round a dancer
+		var mid := _add(at, STAND, 0, x)
+		if mid: mid.angry = true; mid.t = 1e9
+		for i in 7: var a := i * TAU / 7; _add(at + Vector2.from_angle(a) * 27, STAND, a + PI, x)
+	elif k < 0.75:   # a tour group behind its guide
+		var g := _add(at, WALK, along.angle(), x)
+		if g:
+			g.look = 1; g.spd = 30
+			for i in r.rng.randi_range(4, 7): var y := _add(at - along * x.d * (20.0 + i * 13), FOLLOW, g.h, x); if y: y.lead = g; y.slot = Vector2(-20 - i * 13, -8 if i % 2 else 8); y.look = LOOKS.tourists[i % 7]; y.spd = 52
+	else:            # a train just arrived: a burst of commuters all walking the same way
+		for i in r.rng.randi_range(6, 10): var y := _add(at + along * r.rng.randf_range(-40, 40), WALK, along.angle(), x); if y: y.spd = r.rng.randf_range(44, 60); y.side = x.side
 func _spawn(any: bool) -> void:
 	var m := Vector2(170, 170); var p := r.cam.position + Vector2(r.rng.randf_range(-1, 1), r.rng.randf_range(-1, 1)) * (r.half + m)
 	if not any and r.traffic.off_screen(p, 30) < 0: return
 	var q := r.city.nearest_edge(p)
 	if q.is_empty() or q.d > 260 or r.events.edge_shut(q.e): return
-	var e := r.city.edges[q.e]; var x := Ped.new(); x.look = r.rng.randi() % 20; x.e = q.e; x.side = 1 if r.rng.randf() < 0.5 else -1; x.d = 1 if r.rng.randf() < 0.5 else -1; x.spd = r.rng.randf_range(26, 48); x.ph = r.rng.randf() * 9; x.jit = r.rng.randf_range(-1, 1)
+	var e := r.city.edges[q.e]; var x := Ped.new(); x.look = _look(); x.e = q.e; x.side = 1 if r.rng.randf() < 0.5 else -1; x.d = 1 if r.rng.randf() < 0.5 else -1; x.spd = r.rng.randf_range(26, 48); x.ph = r.rng.randf() * 9; x.jit = r.rng.randf_range(-1, 1)
 	x.s = clampf(q.s, 0, e.length)
 	if e.lanes.is_empty() and e.kind != City.K.PEDESTRIAN:
 		if r.rng.randf() < 0.45: return
@@ -49,7 +84,7 @@ func _spawn(any: bool) -> void:
 	peds.append(x)
 	if x.st == STAND:
 		for i in r.rng.randi_range(1, 2):
-			var y := Ped.new(); y.look = r.rng.randi() % 20; y.e = x.e; y.side = x.side; y.s = x.s; y.st = STAND; y.pos = x.pos + Vector2.from_angle(r.rng.randf() * TAU) * 17; y.home = y.pos; y.h = (x.pos - y.pos).angle(); x.h = (y.pos - x.pos).angle()
+			var y := Ped.new(); y.look = _look(); y.e = x.e; y.side = x.side; y.s = x.s; y.st = STAND; y.pos = x.pos + Vector2.from_angle(r.rng.randf() * TAU) * 17; y.home = y.pos; y.h = (x.pos - y.pos).angle(); x.h = (y.pos - x.pos).angle()
 			if r.city.terrain(y.pos.x, y.pos.y) in [City.T.WALK, City.T.PLAZA]: peds.append(y)
 
 func _off(x: Ped, e: City.Edge) -> float:
@@ -60,12 +95,14 @@ func _line(x: Ped, e: City.Edge) -> Vector2: return r.city.at(e, clampf(x.s, 0, 
 
 func shove(x: Ped, dir: Vector2, v: float, t := 0.75) -> void:
 	if x.st != SHOVED: x.was = x.st
-	x.st = SHOVED; x.t = t; x.vel = dir.normalized() * v; x.h = (-dir).angle()
+	x.st = SHOVED; x.t = t; x.vel = dir.normalized() * v; x.h = (-dir).angle(); x.angry = true
 
 func step(dt: float) -> void:
 	for i in 3:
 		if peds.size() < target_n(): _spawn(false)
-	hash_.clear(); var f := Vector2.from_angle(r.heading); var sd := Vector2(-f.y, f.x); var sp := r.vel.length(); var tick := r._tick; var ix := 0
+	area = r.city.hood(r.pos) if r._tick % 60 == 1 or area == "" else area; scene_cd -= dt
+	if scene_cd <= 0 and peds.size() < target_n() * 1.35: scene_cd = 1.1; _scene()
+	var old := hash_; hash_ = {}; var f := Vector2.from_angle(r.heading); var sd := Vector2(-f.y, f.x); var sp := r.vel.length(); var tick := r._tick; var ix := 0
 	for x in peds:
 		ix += 1; x.near -= dt; x.t -= dt; x.ph += dt * x.spd * 0.16; x.idle = false
 		if (tick + ix) % 16 == 0 and r.traffic.off_screen(x.pos, 260) > 0: x.dead = true; continue
@@ -74,13 +111,33 @@ func step(dt: float) -> void:
 				var np := x.pos + x.vel * dt
 				if r.city.clearance(np.x, np.y) > 4: x.pos = np
 				x.vel *= exp(-3.5 * dt)
-				if x.t <= 0: x.st = x.was if x.was in [STAND, JOG, CROSS, DARE] else WALK; if x.was in [WAIT, READ]: x.st = WALK
+				if x.vel.length_squared() > 4900:      # a hard shove topples into the next person, and the next
+					var c: Variant = old.get(Vector2i(floori(x.pos.x / 48), floori(x.pos.y / 48)))
+					if c != null:
+						for y: Ped in c:
+							if y != x and y.st != SHOVED and y.pos.distance_squared_to(x.pos) < 196: shove(y, y.pos - x.pos + x.vel * 0.05, x.vel.length() * 0.75, 0.45)
+				if x.t <= 0:
+					x.st = x.was if x.was in [STAND, JOG, CROSS, DARE, FOLLOW] else WALK
+					if x.st in [STAND, WALK] and r.rng.randf() < 0.35: x.was = x.st; x.st = MAD_AT; x.t = r.rng.randf_range(0.8, 1.6)
+			MAD_AT:      # turns round and lets you know
+				x.idle = true; x.h += wrapf((r.pos - x.pos).angle() - x.h, -PI, PI) * minf(1, dt * 10)
+				if x.t <= 0: x.st = x.was
+			FILM:
+				x.idle = true; x.h += wrapf((r.pos - x.pos).angle() - x.h, -PI, PI) * minf(1, dt * 7)
+				if x.t <= 0: x.st = WALK
+			FOLLOW:
+				if x.lead == null or x.lead.dead: x.st = WALK
+				else:
+					var lf := Vector2.from_angle(x.lead.h); var g := x.lead.pos + lf * x.slot.x + lf.orthogonal() * x.slot.y - x.pos
+					if g.length_squared() > 40: _go(x, g, minf(x.spd + 20, g.length() * 2 + 12), dt)
+					else: x.idle = true; x.h = x.lead.h
 			READ:
 				x.idle = true
 				if x.t <= 0: x.st = WALK
 			STAND:
 				var g := x.home - x.pos
 				if g.length_squared() > 16: _go(x, g, 60, dt)
+				elif x.t > 1e8: x.h += 5.5 * dt; x.idle = fmod(x.ph, 2.0) < 1      # the dancer
 				else: x.idle = true; x.h += sin(r.t * 0.7 + x.ph) * 0.2 * dt
 			_: _walk(x, dt, f, sd, sp)
 		var k := Vector2i(floori(x.pos.x / 48), floori(x.pos.y / 48)); var l: Variant = hash_.get(k)
@@ -166,3 +223,9 @@ func _contacts(f: Vector2, sd: Vector2, sp: float) -> void:
 func sweep(p: Vector2, rad: float) -> void:
 	for x: Ped in around(p):
 		if x.st != SHOVED and x.pos.distance_squared_to(p) < rad * rad: shove(x, x.pos - p, 90, 0.5)
+## After a crash the nearest people stop and get their phones out.
+func gawk() -> void:
+	var n := 0
+	for x in peds:
+		if x.st in [WALK, STAND] and x.pos.distance_squared_to(r.pos) < 190 * 190 and n < 9: x.st = FILM; x.corner = false; x.t = r.rng.randf_range(2.5, 4.5); n += 1
+	if n > 2: r.pop(r.pos + Vector2(0, -62), ["YOU OKAY?", "I GOT THAT ON VIDEO!", "OHHHH!"][r.rng.randi() % 3])

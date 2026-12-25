@@ -52,6 +52,9 @@ func _draw() -> void:
 func _ped(x: Crowd.Ped) -> void:
 	var a := ix(x.h, 16)
 	if x.st == Crowd.READ: spr("reader_%d" % a, x.pos); return
+	if x.st == Crowd.MAD_AT: spr("cheer%d_%d_%d" % [x.look % 4, int(run.t * 6) & 1, a], x.pos); return
+	if x.st == Crowd.STAND and x.t > 1e8: spr("cheer%d_%d_%d" % [x.look % 4, int(run.t * 4) & 1, a], x.pos); return
+	if x.st == Crowd.FILM: spr("p%d_0_%d" % [2 if x.look % 2 else 8, a], x.pos); return
 	spr("p%d_%d_%d" % [x.look, 2 if x.st == Crowd.SHOVED else (0 if x.idle else int(x.ph) & 1), a], x.pos)
 func _foe(x: Foes.Foe) -> void:
 	match x.kind:

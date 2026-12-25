@@ -5,6 +5,8 @@ from scipy import ndimage
 from city import *
 INK = (26, 20, 36)
 ROOFS = [(157, 84, 74), (172, 142, 100), (86, 112, 134), (98, 124, 96), (108, 92, 124), (132, 74, 94), (178, 128, 98), (120, 116, 124), (146, 106, 86), (92, 104, 116)]
+# what a roof is likely to be: warm masonry on low blocks, cool glass and gravel on towers, pale membrane where the satellite sees white
+WARM = [(157, 84, 74), (172, 142, 100), (132, 74, 94), (178, 128, 98), (146, 106, 86), (186, 104, 78)]; COOL = [(86, 112, 134), (108, 92, 124), (92, 104, 116), (120, 116, 124), (74, 118, 128)]; PALE = [(196, 188, 180), (178, 184, 190)]; GREENS = [(98, 124, 96), (106, 138, 92)]
 AWN = [((58, 140, 92), (240, 234, 220)), ((224, 142, 52), (240, 234, 220)), ((66, 114, 190), (240, 234, 220)), ((140, 58, 104), (240, 234, 220)), ((206, 68, 58), (240, 234, 220))]
 C = dict(void=(24, 48, 78), yard=(52, 46, 62), walk=(151, 145, 153), kerb=(196, 190, 188), road=(66, 61, 76), bike=(48, 118, 82), grass=(84, 128, 74), campus=(94, 130, 84), wood=(68, 110, 66), dirt=(150, 118, 82), path=(168, 158, 148),
          drive=(82, 78, 90), plaza=(172, 160, 150), lot=(122, 108, 92), rubble=(112, 100, 96), rock=(134, 130, 138), line=(222, 218, 208), yellow=(222, 176, 72), wall=(94, 88, 98), brick=(156, 112, 98), sand=(200, 180, 130), pier=(120, 104, 92))
@@ -96,7 +98,7 @@ def main(src, dst):
         if e["nf"]: md.line([(x / 16, y / 16) for x, y in e["p"]], fill=c, width=int(round(w)))
     def band(g, a, b, off, w, c, step=700):
         while a < b - 1:
-            f = min(b, a + step); pts = part(g, a, f); m = pts[len(pts) // 2]; chunks[at(*m)][0].strip(pts, off, w, c); a = f
+            f = min(b, a + step); pts = part(g, a, f); m = pts[len(pts) // 2]; chunks[at(*m)][1].strip(pts, off, w, c); a = f
     for e in E:
         g = e["g"]; Ln = g.length
         if e["kind"] in ("greenway", "drive"):
@@ -143,11 +145,23 @@ def main(src, dst):
         for _ in range(7):
             p = Point(rnd.uniform(b[0], b[2]), rnd.uniform(b[1], b[3]))
             if not g.buffer(-6).contains(p): continue
-            chunks[at(p.x, p.y)][0].poly(p.buffer(rnd.uniform(5, 13), quad_segs=2).intersection(g), col(mul(C[k], rnd.choice((.86, .92, 1.08)))))
+            chunks[at(p.x, p.y)][1].poly(p.buffer(rnd.uniform(5, 13), quad_segs=2).intersection(g), col(mul(C[k], rnd.choice((.86, .92, 1.08)))))
             chunks[at(p.x, p.y)][3].append((PI[rnd.choice(["rubble0", "rubble1", "barrel", "cone", "crate"] if k == "rubble" else ["bush", "crate", "bush", "rubble0", "dumpster"])], p.x, p.y)) if rnd.random() < .45 else None
     # ---- roofs
+    import rasterio
+    from rasterio.warp import transform as rwarp
+    sat = rasterio.open(f"{src}/sat.tif"); px = sat.read().astype(np.float32); inv = ~sat.transform; back = math.cos(ROT), math.sin(ROT)
+    def tone(x, y):
+        """Satellite colour of a spot, as brightness 0-1, warmth and greenness."""
+        a, b = (x + ox) / S, -(y + oy) / S; e = a * back[0] + b * back[1]; n = -a * back[1] + b * back[0]; return LON0 + e / KX, LAT0 + n / KY
     corr = corridor; near = corr.buffer(9); allb = [(b, h, k) for _, bs in solid for b0, h, k in bs for b in polys(b0.buffer(0)) if b.area > 190]; log("roofs", len(allb)); by = collections.defaultdict(list)
     for t in allb: c = t[0].centroid; by[at(c.x, c.y)].append(t)
+    cs = [t[0].centroid for t in allb]; ll = [tone(c.x, c.y) for c in cs]; ex, ey = rwarp("EPSG:4326", sat.crs, [q[0] for q in ll], [q[1] for q in ll]); tones = {}
+    bri = np.zeros(len(cs)); wrm = np.zeros(len(cs)); grn = np.zeros(len(cs))
+    for i, (u, v) in enumerate(zip(ex, ey)):
+        ci, cj = inv * (u, v); q = px[:, min(max(int(cj), 0), px.shape[1] - 1), min(max(int(ci), 0), px.shape[2] - 1)]; bri[i] = q.mean(); wrm[i] = q[0] - q[2]; grn[i] = q[1] - (q[0] + q[2]) / 2
+    gcut = np.quantile(grn, .94); rank = lambda a: np.argsort(np.argsort(a)) / len(a); br, wr = rank(bri), rank(wrm)
+    for i, c in enumerate(cs): tones[(round(c.x), round(c.y))] = (br[i], wr[i], grn[i])
     corrT = shapely.STRtree(corr_parts := [p for k, ps in tiles(near).items() for p in ps])
     for k, bs in by.items():
         gm, sm, rm, pr = chunks[k]; bs.sort(key=lambda t: t[1]); sh = []
@@ -156,7 +170,7 @@ def main(src, dst):
         sm.poly(unary_union(sh).simplify(1), col((16, 12, 30, 105)))
         for p, h, kd in bs:
             c = p.centroid; rnd = seedof(round(c.x), round(c.y)); fillh(p, T["solid"], tuple(int(v) for v in (62 + min(50, h * .5), 56 + min(46, h * .45), 74 + min(50, h * .5))))
-            base = mul(rnd.choice(ROOFS), rnd.choice((.92, 1, 1.06))); rm.poly(p, col(INK)); size = math.sqrt(p.area); rings = 1 + (h > 12) + (h > 30) + (h > 70); cur = p
+            tb, tw_, tg = tones.get((round(c.x), round(c.y)), (.5, .5, 0)); pal_ = PALE if tb > .86 and rnd.random() < .7 else (GREENS if tg > gcut else (COOL if rnd.random() < (.2 + min(.5, h / 160) + (.5 - tw_) * .5) else WARM)); base = mul(rnd.choice(pal_), round((.8 + .22 * tb) / .06) * .06); rm.poly(p, col(INK)); size = math.sqrt(p.area); rings = 1 + (h > 12) + (h > 30) + (h > 70); cur = p
             cur = p.buffer(-2, join_style="mitre"); rm.poly(cur, col(q8(mul(base, 1.22)))); cur = cur.buffer(-4, join_style="mitre"); rm.poly(cur, col(q8(mul(base, .72)))); cur = cur.buffer(-2, join_style="mitre"); rm.poly(cur, col(q8(base)))
             for r in range(rings):
                 n = cur.buffer(-10 - 6 * (h > 70), join_style="mitre")
@@ -190,6 +204,23 @@ def main(src, dst):
     ta = np.array(ter)
     def terr(x, y):
         i, j = int(x // CELL), int(y // CELL); return ta[j, i] if 0 <= i < TW and 0 <= j < TH else 0
+    # real hydrants, bins, benches, bike docks, stations and street trees, moved onto the pavement they stand on
+    real = [("tree" + str(i % 3), mv(geo(r["geometry"]))) for i, r in enumerate(land_r) if r["class"] == "tree"]; KINDS = dict(fire_hydrant="hyd", waste_basket="trash", bench="bench", bicycle_rental="bikedock", subway_station="subway", fountain="fountain", vending_machine="newsbox", post_box="newsbox")
+    order = ["subway", "bikedock", "fountain", "hyd", "trash", "newsbox", "bench", "tree0", "tree1", "tree2"]; real += [(KINDS[r["class"]], mv(geo(r["geometry"]).centroid)) for r in rows(src, "infra") if r["class"] in KINDS]; real.sort(key=lambda q: order.index(q[0])); cars_i = [k for k, e in enumerate(E) if e["kind"] not in ("greenway", "drive") and not e.get("inner")]; ct = shapely.STRtree([E[k]["g"] for k in cars_i]); taken = collections.defaultdict(list); rc = collections.Counter(); WIDE = dict(subway=60, bikedock=60, bench=30, fountain=90, newsbox=34)
+    for n, p in real:
+        if not land.contains(p): continue
+        if terr(p.x, p.y) in (T["grass"], T["plaza"], T["path"]) and not n.startswith("tree"):
+            if n in ("bench", "trash", "fountain") and all(terr(p.x + u, p.y + v) in (T["grass"], T["plaza"]) for u, v in ((26, 0), (-26, 0), (0, 26), (0, -26))): chunks[at(p.x, p.y)][3].append((PI[n], p.x, p.y)); rc["park " + n] += 1
+            continue
+        k = cars_i[ct.nearest(p)]; e = E[k]; g = e["g"]
+        if g.distance(p) > e["w"] / 2 + 150 or n == "fountain": continue
+        s = max(e["x0"] + 46, min(g.length - e["x1"] - 46, g.project(p)))
+        if s < e["x0"] + 40 or g.length < 100 or (e["walk"] < 22 and n not in ("hyd", "trash")): continue
+        q = g.interpolate(s); q2 = g.interpolate(max(0, s - 2)); d = ang((q2.x, q2.y), (q.x, q.y)); sd = 1 if (p.x - q.x) * -math.sin(d) + (p.y - q.y) * math.cos(d) > 0 else -1; m = WIDE.get(n, 24)
+        if any(abs(s - z) < m + w_ for z, w_ in taken[(k, sd)]): continue
+        o = sd * (e["w"] / 2 + 10); x, y = q.x - math.sin(d) * o, q.y + math.cos(d) * o
+        if terr(x, y) == T["walk"]: taken[(k, sd)].append((s, m)); chunks[at(x, y)][3].append((PI[n], x, y)); rc[n] += 1
+    log("real street furniture", dict(rc))
     for k, e in enumerate(E):
         if e["kind"] in ("greenway", "drive") or e.get("inner"): continue
         g = e["g"]; Ln = g.length; rnd = seedof(e["name"], round(e["p"][0][0]), round(e["p"][0][1])); a0, b0 = e["x0"] + 46, Ln - e["x1"] - 46; av = e["w"] >= 130
@@ -198,7 +229,8 @@ def main(src, dst):
             s = a0 + rnd.uniform(0, 60)
             while s < b0:
                 q = g.interpolate(s); q2 = g.interpolate(s + 1) if s + 1 < Ln else q; d = ang((q.x, q.y), (q2.x, q2.y)); o = sd * (e["w"] / 2 + 10); x, y = q.x - math.sin(d) * o, q.y + math.cos(d) * o
-                n = rnd.choices(["tree0", "tree1", "tree2", "hyd", "trash", "newsbox", "planter", "bench", "bikedock", "cart", "halal", "subway"], [5, 5, 5, 2, 2, 1.2, 1.4, .6, .5 if av else .2, .9 if av else .15, .4 if av else 0, .35 if av else 0])[0]
+                if any(abs(s - z) < 70 + w_ for z, w_ in taken[(k, sd)]): s += 60; continue
+                n = rnd.choices(["tree0", "tree1", "tree2", "hyd", "trash", "newsbox", "planter", "bench", "bikedock", "cart", "halal", "subway"], [1, 1, 1, .5, .5, 1.6, 2, .3, 0, 1.4 if av else .3, .7 if av else 0, 0])[0]
                 if e["walk"] < 22 and n in ("tree0", "tree1", "tree2", "bikedock", "halal", "subway", "cart", "bench", "newsbox", "planter"): n = rnd.choice(["hyd", "trash", ""])
                 if n and terr(x, y) == T["walk"] and terr(x + 6, y) in (T["walk"], T["road"], T["bike"]): chunks[at(x, y)][3].append((PI[n], x, y))
                 s += rnd.uniform(90, 190)
@@ -231,7 +263,7 @@ def main(src, dst):
             p = p.intersection(pk).difference(drive.buffer(6)).difference(trl)
             for z in polys(p):
                 if z.area < 300: continue
-                m = chunks[at(z.centroid.x, z.centroid.y)][0]; m.poly(z, col(INK)); m.poly(z.buffer(-2), col(C["rock"])); m.poly(shapely.affinity.translate(z.buffer(-9), -2, -2), col(mul(C["rock"], 1.12))); fillh(z, T["solid"])
+                m = chunks[at(z.centroid.x, z.centroid.y)][1]; m.poly(z, col(INK)); m.poly(z.buffer(-2), col(C["rock"])); m.poly(shapely.affinity.translate(z.buffer(-9), -2, -2), col(mul(C["rock"], 1.12))); fillh(z, T["solid"])
     log("trees", nt)
     ta = np.array(ter); mm.save(f"{dst}/minimap.png")
     # ---- places: real house numbers moved to the pavement of the matching street
