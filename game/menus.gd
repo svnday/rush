@@ -12,7 +12,7 @@ signal quit
 signal settings_changed
 
 const LENGTHS := [300, 600, 1200]
-const BACK_TO := {"setup": "title", "shop": "title", "how": "title", "settings": "title"}
+const BACK_TO := {"setup": "title", "shop": "title", "how": "title", "settings": "title", "credits": "title"}
 var screen := ""
 var canvas := Node2D.new()
 var items: Array[Dictionary] = []      # {id, r, act, adj} from the last draw
@@ -137,6 +137,7 @@ func _paint() -> void:
 		"shop": _shop(z, o)
 		"how": _how(z, o)
 		"settings": _settings(z, o)
+		"credits": _credits(z, o)
 		"pause": _pause(z)
 		"upgrade": _upgrade(z)
 		"results": _results(z)
@@ -151,7 +152,7 @@ func logo(o: Vector2) -> void:
 func _title(z: Vector2) -> void:
 	var c := canvas; var x := 40.0; logo(Vector2(x, 34)); var y := 146.0
 	UI.text_o(c, Vector2(x, 134), "ONE BIKE. ONE BAG. ALL OF MANHATTAN.")
-	for q: Array in [["go", "START SHIFT", func() -> void: _open("setup", "start"), ""], ["shop", "BIKE SHOP", func() -> void: _open("shop"), "$%d" % Save.bank], ["how", "HOW TO PLAY", func() -> void: _open("how"), ""], ["settings", "SETTINGS", func() -> void: _open("settings"), ""], ["quit", "QUIT", func() -> void: quit.emit(), ""]]:
+	for q: Array in [["go", "START SHIFT", func() -> void: _open("setup", "start"), ""], ["shop", "BIKE SHOP", func() -> void: _open("shop"), "$%d" % Save.bank], ["how", "HOW TO PLAY", func() -> void: _open("how"), ""], ["settings", "SETTINGS", func() -> void: _open("settings"), ""], ["credits", "CREDITS", func() -> void: _open("credits"), ""], ["quit", "QUIT", func() -> void: quit.emit(), ""]]:
 		_button(q[0], Rect2(x, y + 6, 200, 26), q[1], q[2], true, q[3] if q[3] != "" else " "); y += 30
 	var credit := City.get_city().credit; c.draw_rect(Rect2(0, z.y - 15, z.x + 1, 16), Color(UI.INK, 0.85)); UI.text(c, Vector2(8, z.y - 11), credit, UI.CREAM); UI.text_r(c, Vector2(z.x - 8, z.y - 11), "V" + str(ProjectSettings.get_setting("application/config/version", "")), UI.DIM)
 	if Save.data.best.tips > 0:
@@ -279,6 +280,21 @@ func _change(k: String, d: int) -> void:
 		"shift_len": s.shift_len = LENGTHS[posmod(LENGTHS.find(int(s.shift_len)) + d, 3)]
 		_: s[k] = not s[k]
 	settings_changed.emit()
+
+# ---- credits and licences. The map data licence asks for these names and links, so keep them when the screen changes.
+func _credits(z: Vector2, o: Vector2) -> void:
+	var c := canvas; _dim(z); UI.panel(c, Rect2(o, Vector2(620, 340))); UI.text(c, o + Vector2(14, 8), "CREDITS", UI.YEL, true); var y := 40.0
+	for q: Array in [
+		["MAP DATA", "© OPENSTREETMAP CONTRIBUTORS, UNDER THE OPEN DATABASE LICENSE (ODBL). OPENSTREETMAP.ORG/COPYRIGHT"],
+		["", "OVERTURE MAPS FOUNDATION, OVERTUREMAPS.ORG, WITH DATA FROM MICROSOFT, TOMTOM AND THE US GEOLOGICAL SURVEY. HOUSE NUMBERS: CITY OF NEW YORK."],
+		["", "THE GAME'S OWN MAP DATABASE IS AVAILABLE UNDER THE SAME LICENSE. THE MAP IS SQUEEZED AND CHANGED FOR PLAY. DO NOT NAVIGATE BY IT."],
+		["ROOF COLORS", "CONTAINS MODIFIED COPERNICUS SENTINEL DATA 2026."],
+		["ENGINE", "THIS GAME USES GODOT ENGINE, AVAILABLE UNDER THE MIT LICENSE. © 2014-PRESENT GODOT ENGINE CONTRIBUTORS. © 2007-2014 JUAN LINIETSKY, ARIEL MANZUR. GODOTENGINE.ORG/LICENSE"],
+		["THE CITY", "SHOPS, ORDERS AND PEOPLE IN THE GAME ARE MADE UP."],
+	]:
+		if q[0] != "": UI.text(c, o + Vector2(16, y), q[0], UI.GRN)
+		UI.para(c, o + Vector2(130, y), q[1], 470, UI.CREAM); y += 14 + 11 * ceilf(UI.text_w(q[1]) / 455.0)
+	_button("back", Rect2(o + Vector2(14, 288), Vector2(120, 26)), "BACK", _back, true); _foot(o)
 
 # ---- pause
 func _pause(z: Vector2) -> void:
