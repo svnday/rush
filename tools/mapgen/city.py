@@ -162,6 +162,27 @@ def part(g, a, b):
     """Points of the line between two distances."""
     s = shapely.ops.substring(g, max(0, a), max(a + .5, min(b, g.length))); return list(s.coords)
 
+def link_greenways(E):
+    """Join the riverside paths to the streets that end beside them."""
+    ends = collections.Counter(v for e in E if RANK[e["kind"]] > 0 for v in (e["a"], e["b"])); P = {}
+    for e in E: P[e["a"]] = e["p"][0]; P[e["b"]] = e["p"][-1]
+    nid = max(P) + 1 if all(isinstance(v, int) for v in P) else 10 ** 9; new = []
+    for e in [e for e in E if e["kind"] == "greenway"]:
+        cuts = []
+        for v, n in ends.items():
+            d = e["g"].distance(Point(P[v])); s = e["g"].project(Point(P[v]))
+            if n >= 3 and 25 < d < 330 and 60 < s < e["g"].length - 60: cuts.append((d, s, v))
+        keep = []
+        for d, s, v in sorted(cuts):
+            if all(abs(s - q[0]) > 330 for q in keep): keep.append((s, v))
+        if not keep: new.append(e); continue
+        at, last = 0.0, e["a"]
+        for s, v in sorted(keep) + [(e["g"].length, None)]:
+            g = shapely.ops.substring(e["g"], at, s); end = e["b"] if v is None else nid; new.append({**e, "a": last, "b": end, "g": g, "p": list(g.coords)}); at, last = s, end
+            if v is not None:
+                g2 = LineString([P[v], g.coords[-1]]); new.append({**e, "a": v, "b": nid, "g": g2, "p": list(g2.coords)}); nid += 1
+    E[:] = [e for e in E if e["kind"] != "greenway"] + new
+
 def main(src, dst):
     land, cp, E, pos, top = pickle.load(open("/tmp/rush/work/g1.pkl", "rb")) if "--cached" in sys.argv else build(src)
     if "--cached" not in sys.argv: E = trim(E, land)
@@ -171,7 +192,7 @@ def main(src, dst):
     global Y14; Y14 = 14800 - oy
     for e in E:
         g = LineString([(x - ox, y - oy) for x, y in e["p"]]).simplify(1.5); e["g"] = g; e["p"] = list(g.coords)
-    widths(E); J, inner = junctions(E); leg_exits(E, J); log("graph", len(E), "junctions", len(J), "world", W, H)
+    link_greenways(E); widths(E); J, inner = junctions(E); leg_exits(E, J); log("graph", len(E), "junctions", len(J), "world", W, H)
     cars = [e for e in E if e["nf"] or e["kind"] == "pedestrian"]
     road = unary_union([e["g"].buffer(e["w"] / 2, cap_style="round", join_style="round", quad_segs=4) for e in cars])
     corridor = unary_union([e["g"].buffer(e["w"] / 2 + e["walk"], cap_style="round", quad_segs=4) for e in cars])

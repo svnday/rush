@@ -132,6 +132,12 @@ def main(src, dst):
             pts = shift(list(e["g"].coords), e["bk"][0]); td.line([(x / CELL, y / CELL) for x, y in pts], fill=T["bike"], width=4)
     log("streets")
     # ---- lots
+    ok = []
+    for g, k, a in lots:      # a lot must open onto a pavement at both ends
+        g = g.buffer(12, join_style="mitre").intersection(unary_union([g, corridor])).buffer(0); touch = [p for p in polys(g.intersection(corridor)) if p.area > 250]
+        if g.geom_type == "Polygon" and len(touch) >= 2 and max(p.distance(q) for p in touch for q in touch) > 60: ok.append((g, k, a))
+        else: fillh(g.buffer(-13), T["solid"]); ground(g.buffer(-13), col(C["yard"]))
+    lots[:] = ok; log("lots that go through", len(ok))
     for g, k, a in lots:
         ground(g, col(C[k])); fillh(g, T["rubble" if k == "rubble" else "lot"], (178, 134, 88)); c = g.centroid; rnd = seedof("lot", round(c.x)); b = g.bounds
         for _ in range(7):
